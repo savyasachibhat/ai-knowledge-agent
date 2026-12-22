@@ -1,0 +1,13 @@
+namespace KnowledgeAgent.Api.Contracts;
+
+public sealed record ChatRequest(string Message, string? SystemPrompt = null);
+
+public sealed record ChatResponse(string Reply, long InputTokens, long OutputTokens, string Model);
+
+public sealed record SupportTicketRequest(string RawText);
+
+public sealed record SupportTicketSummary(
+    string CustomerName,
+    string IssueCategory,
+    string Priority,
+    string Summary);

@@ -1,0 +1,11 @@
+@KnowledgeAgent.Api_HostAddress = http://localhost:5107
+
+GET {{KnowledgeAgent.Api_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{KnowledgeAgent.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

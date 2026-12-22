@@ -1,0 +1,113 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using Anthropic;
+using Anthropic.Models.Messages;
+using KnowledgeAgent.Api.Contracts;
+using KnowledgeAgent.Api.Options;
+using Microsoft.Extensions.Options;
+
+namespace KnowledgeAgent.Api.Services;
+
+public sealed class ClaudeChatService
+{
+    private readonly AnthropicClient _client;
+    private readonly string _model;
+
+    public ClaudeChatService(AnthropicClient client, IOptions<AnthropicOptions> options)
+    {
+        _client = client;
+        _model = options.Value.Model;
+    }
+
+    public async Task<ChatResponse> CompleteAsync(ChatRequest request, CancellationToken cancellationToken)
+    {
+        var parameters = BuildChatParams(request);
+
+        var response = await _client.Messages.Create(parameters, cancellationToken);
+
+        var reply = response.Content
+            .Select(block => block.Value)
+            .OfType<TextBlock>()
+            .FirstOrDefault()?.Text ?? string.Empty;
+
+        return new ChatResponse(reply, response.Usage.InputTokens, response.Usage.OutputTokens, _model);
+    }
+
+    public async IAsyncEnumerable<string> StreamAsync(
+        ChatRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var parameters = BuildChatParams(request);
+
+        await foreach (var streamEvent in _client.Messages.CreateStreaming(parameters).WithCancellation(cancellationToken))
+        {
+            if (streamEvent.TryPickContentBlockDelta(out var delta) && delta.Delta.TryPickText(out var text))
+            {
+                yield return text.Text;
+            }
+        }
+    }
+
+    private MessageCreateParams BuildChatParams(ChatRequest request)
+    {
+        // System is init-only; the null-forgiving operator is safe here because an
+        // absent system prompt is a valid, intended value (no system prompt sent).
+        return new MessageCreateParams
+        {
+            Model = _model,
+            MaxTokens = 1024,
+            System = request.SystemPrompt!,
+            Messages = [new UserMessageParam { Content = request.Message }],
+        };
+    }
+
+    public async Task<SupportTicketSummary?> ExtractSupportTicketAsync(string rawText, CancellationToken cancellationToken)
+    {
+        var schema = new Dictionary<string, JsonElement>
+        {
+            ["type"] = JsonSerializer.SerializeToElement("object"),
+            ["properties"] = JsonSerializer.SerializeToElement(new
+            {
+                customerName = new { type = "string" },
+                issueCategory = new { type = "string", @enum = new[] { "billing", "technical", "account", "other" } },
+                priority = new { type = "string", @enum = new[] { "low", "medium", "high" } },
+                summary = new { type = "string" },
+            }),
+            ["required"] = JsonSerializer.SerializeToElement(new[] { "customerName", "issueCategory", "priority", "summary" }),
+            ["additionalProperties"] = JsonSerializer.SerializeToElement(false),
+        };
+
+        var parameters = new MessageCreateParams
+        {
+            Model = _model,
+            MaxTokens = 1024,
+            OutputConfig = new OutputConfig
+            {
+                Format = new JsonOutputFormat { Schema = schema },
+            },
+            Messages =
+            [
+                new UserMessageParam
+                {
+                    Content = $"Extract the ticket details from this support message:\n\n{rawText}",
+                },
+            ],
+        };
+
+        var response = await _client.Messages.Create(parameters, cancellationToken);
+
+        var json = response.Content
+            .Select(block => block.Value)
+            .OfType<TextBlock>()
+            .FirstOrDefault()?.Text;
+
+        if (json is null)
+        {
+            return null;
+        }
+
+        return JsonSerializer.Deserialize<SupportTicketSummary>(
+            json,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+    }
+}
