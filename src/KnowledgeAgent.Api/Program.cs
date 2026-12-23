@@ -19,6 +19,7 @@ builder.Services.AddSingleton(sp =>
 });
 
 builder.Services.AddSingleton<ClaudeChatService>();
+builder.Services.AddSingleton<PromptEvalService>();
 
 var app = builder.Build();
 
@@ -60,5 +61,24 @@ app.MapPost("/api/support-ticket", async (SupportTicketRequest request, ClaudeCh
 })
 .WithName("ExtractSupportTicket")
 .WithSummary("Structured-output example: free text -> a typed, schema-validated JSON object.");
+
+// Milestone 2 — prompt engineering & evaluation: run every prompt variant against every test
+// case, score with a deterministic fact-presence check plus an LLM-as-judge pass.
+
+app.MapPost("/api/eval/run", async (PromptEvalService evalService, CancellationToken cancellationToken) =>
+{
+    var response = await evalService.RunAsync(cancellationToken);
+    return Results.Ok(response);
+})
+.WithName("RunPromptEval")
+.WithSummary("Run the fixed prompt-variant x test-case matrix and return deterministic + judge scores.");
+
+app.MapGet("/api/eval/dataset", () => Results.Ok(new
+{
+    Variants = EvalDataset.Variants.Select(v => v.Name),
+    TestCases = EvalDataset.TestCases.Select(t => new { t.Name, t.Question }),
+}))
+.WithName("GetEvalDataset")
+.WithSummary("List the fixed prompt variants and test cases the eval harness runs, without calling the API.");
 
 app.Run();

@@ -28,6 +28,23 @@ The Anthropic .NET SDK's own reference examples show messages built like `new() 
 
 Unhandled exceptions from the Anthropic SDK (like the 401 above) currently bubble up as a raw ASP.NET Core developer-exception-page 500. That's fine for now — turning that into a clean, typed error response (so a real 401, rate limit, or overload reads as something sensible to a caller) is explicitly Milestone 7's job (cost/safety/reliability), not this one's. Don't "fix" it here; it'll get addressed properly when that milestone starts.
 
+## Milestone 2 — Prompt engineering & evaluation
+
+**Status: code complete, deterministic scoring fully verified (no API needed), LLM-judge path verified reachable the same way as Milestone 1 (real 401 from Anthropic, not a local bug).**
+
+A fixed eval harness: 3 prompt variants (`Baseline`, `Structured`, `Empathetic`) describing the same customer-support assistant with different instructions, run against 4 test cases (an Indian e-commerce support scenario — returns, damaged items, refund timing, a late-return edge case). Every variant is given the same underlying policy facts in its system prompt, so the comparison is about *how well the prompt gets the model to use the facts*, not about which variant knows more.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/eval/dataset` | Lists the fixed variants and test cases — no API call, just reads the static dataset. |
+| `POST /api/eval/run` | Runs all 12 (variant × test case) pairs and returns per-pair results plus a per-variant summary. |
+
+Each pair is scored two ways:
+1. **Deterministic fact-presence check** — did the reply actually mention one of the expected phrases (e.g. "7 day", "Easy Returns")? Pure string matching, no model involved, fully unit-tested.
+2. **LLM-as-judge** — a second call to **Claude Sonnet 5** (the portfolio's one deliberate use of a pricier model — see `ROADMAP.md`'s cost discipline) scores the reply 1–5 against the question and expected facts, via the same structured-output pattern as Milestone 1's support-ticket endpoint.
+
+A failed call (missing key, rate limit, overload) is caught per-pair and recorded as a failed result rather than crashing the whole run — confirmed by actually running all 12 pairs against the real API with no key loaded: every pair reached Anthropic, got a real `401`, and the harness still returned a complete, correctly-aggregated response instead of blowing up on the first failure.
+
 ## Setup
 
 See the portfolio root's `SETUP-GUIDE.md` for creating the Anthropic account and storing the API key via `dotnet user-secrets` — never in `appsettings.json`.
@@ -41,7 +58,7 @@ dotnet run
 
 ## Tests
 
-`tests/KnowledgeAgent.Tests` — currently one test, confirming the structured-output JSON (camelCase, as Claude returns it) deserializes correctly onto the PascalCase C# record. Everything that needs a live API call is, by definition, untestable without a funded key — those become real integration tests once one exists.
+`tests/KnowledgeAgent.Tests` — 6 tests: structured-output JSON deserialization (Milestone 1), plus the eval dataset shape and the deterministic fact-presence check's matching logic (Milestone 2), all of which need no live API call. Everything that needs a real answer is, by definition, untestable without a funded key — those become real integration tests once one exists.
 
 ```powershell
 cd tests\KnowledgeAgent.Tests
