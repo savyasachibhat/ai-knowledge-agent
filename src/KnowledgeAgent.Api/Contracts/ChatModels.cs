@@ -11,3 +11,5 @@ public sealed record SupportTicketSummary(
     string IssueCategory,
     string Priority,
     string Summary);
+
+public sealed record DocumentSearchRequest(string Query, int? TopK = null);

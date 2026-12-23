@@ -64,9 +64,29 @@ A rough analogy: the embedding model is a librarian who can instantly point at t
 
 **Why Claude + Voyage AI specifically, not Claude alone**: Claude (like most chat-focused LLMs) has no embedding endpoint of its own — Anthropic's models are built and trained for generation and reasoning, not for producing comparison-ready vectors. Voyage AI is Anthropic's own recommended embeddings partner for exactly this reason (see `ROADMAP.md`'s Strategy section) — this pairing is a standard, intentional architecture choice for a Claude-based RAG stack, not a workaround.
 
-### Status
+### Status: done and verified live — real semantic search, not keyword matching
 
-*(implementation below)*
+| Endpoint | What it does |
+|---|---|
+| `GET /api/documents` | Lists the 10 seed document titles — no embedding call, just reads the static dataset. |
+| `POST /api/documents/search` | Embeds the query via Voyage AI and returns the closest matching documents by meaning, not by shared words. |
+
+**Vector store: Semantic Kernel's `Microsoft.SemanticKernel.Connectors.InMemory`**, per `ROADMAP.md`'s verify-or-fall-back rule for Semantic Kernel. Unlike the earlier uncertainty around SK's *Anthropic chat connector* (still unverified, still deferred to Milestone 5), the **Vector Store abstraction is provider-agnostic** — it just stores and searches float arrays, with no opinion about which embedding service produced them — so it was tried directly rather than assumed risky. It's a `-preview` package (not GA yet), but the API surface (`GetCollection<TKey,TRecord>`, attribute-decorated record types, `UpsertAsync`/`SearchAsync`) worked exactly as the reflection probe showed, first try, no compiler surprises.
+
+**Embeddings: Voyage AI, raw HTTP** (no official .NET SDK, same reasoning as Gemini in `04-llm-provider-playground`). 10 seed documents (the same fictional e-commerce company's policies used in Milestone 2 — returns, refunds, damage, shipping, payments, warranty, loyalty, bulk discounts, support hours, cancellation) get embedded once, lazily, on first search.
+
+**Verified live, with real queries that have no word overlap with the matched document** — this is the actual proof semantic search is doing something keyword search couldn't:
+- *"my product arrived broken, what can I do?"* → top result: **Damaged item policy** (shares zero words with "broken" — the document says "damaged")
+- *"how do I earn points on my purchases?"* → top result: **Loyalty programme**
+- *"can i pay cash when the delivery person arrives?"* → top result: **Payment methods** (confirmed after the rate-limit fix below, on a fresh run)
+
+One of these also became an automated test (`DocumentSearchServiceTests`), asserting the correct document comes back for a paraphrased query, not just that the call doesn't throw.
+
+### A real bug found by testing, not a code bug — Voyage's free-tier rate limit
+
+Running several searches in quick succession returned a real `429` from Voyage: **a Voyage account with no payment method on file is rate-limited to 3 requests/minute** (the 200M free *tokens* still apply regardless — this is a separate, stricter limit that only loosens once a card is on file, found by hitting it, not from the docs). Since seeding + one search already costs 2 of those 3 requests, a couple of quick manual test queries exhausted it.
+
+Fixed with a single retry: `VoyageEmbeddingClient` now waits 21 seconds and retries once on a 429 before giving up. Not a full backoff/circuit-breaker system — that's genuinely Milestone 7's territory once it covers Milestones 3+ — but enough that the feature works smoothly within Voyage's actual free-tier behavior instead of falling over the moment you test it more than twice in a minute.
 
 ## Milestone 7 (early slice) — Cost, safety, reliability
 
@@ -89,12 +109,13 @@ See the portfolio root's `SETUP-GUIDE.md` for creating the Anthropic account and
 cd src\KnowledgeAgent.Api
 dotnet user-secrets init
 dotnet user-secrets set "Anthropic:ApiKey" "sk-ant-..."
+dotnet user-secrets set "VoyageAi:ApiKey" "pa-..."
 dotnet run
 ```
 
 ## Tests
 
-`tests/KnowledgeAgent.Tests` — 6 tests: structured-output JSON deserialization (Milestone 1), plus the eval dataset shape and the deterministic fact-presence check's matching logic (Milestone 2), all of which need no live API call. Everything that needs a real answer is, by definition, untestable without a funded key — those become real integration tests once one exists.
+`tests/KnowledgeAgent.Tests` — 9 tests. Milestones 1–2's tests need no live API call (structured-output deserialization, eval dataset shape, deterministic fact-presence matching). Milestone 3 adds the seed-document shape checks (also no API call) plus one genuine live integration test against the real Voyage API (`DocumentSearchServiceTests`) — it asserts the actual correct document comes back for a paraphrased query, and self-skips rather than fails if no Voyage key is configured.
 
 ```powershell
 cd tests\KnowledgeAgent.Tests

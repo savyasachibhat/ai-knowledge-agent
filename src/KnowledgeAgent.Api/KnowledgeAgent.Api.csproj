@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="13.24.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
+    <PackageReference Include="Microsoft.SemanticKernel.Connectors.InMemory" Version="1.74.0-preview" />
   </ItemGroup>
 
 </Project>

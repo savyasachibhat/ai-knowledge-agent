@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Anthropic;
 using KnowledgeAgent.Api.Contracts;
+using KnowledgeAgent.Api.Data;
 using KnowledgeAgent.Api.Middleware;
 using KnowledgeAgent.Api.Options;
 using KnowledgeAgent.Api.Services;
@@ -23,6 +24,13 @@ builder.Services.AddSingleton(sp =>
 
 builder.Services.AddSingleton<ClaudeChatService>();
 builder.Services.AddSingleton<PromptEvalService>();
+
+builder.Services
+    .AddOptions<VoyageOptions>()
+    .Bind(builder.Configuration.GetSection(VoyageOptions.SectionName));
+builder.Services.AddHttpClient(nameof(VoyageEmbeddingClient));
+builder.Services.AddSingleton<VoyageEmbeddingClient>();
+builder.Services.AddSingleton<DocumentSearchService>();
 
 // Milestone 7 (cost, safety, reliability) — a clean, typed response for Anthropic API
 // failures instead of a raw 500, and a rate limiter on every endpoint that actually spends
@@ -110,5 +118,20 @@ app.MapGet("/api/eval/dataset", () => Results.Ok(new
 }))
 .WithName("GetEvalDataset")
 .WithSummary("List the fixed prompt variants and test cases the eval harness runs, without calling the API.");
+
+// Milestone 3 — embeddings & semantic search: no LLM call anywhere here, see the README's
+// "LLM vs embedding model" note for why this is a separate concern from Milestones 1/2/5.
+
+app.MapPost("/api/documents/search", async (DocumentSearchRequest request, DocumentSearchService search, CancellationToken cancellationToken) =>
+{
+    var results = await search.SearchAsync(request.Query, request.TopK ?? 3, cancellationToken);
+    return Results.Ok(results);
+})
+.WithName("SearchDocuments")
+.WithSummary("Semantic search over the seed knowledge base - embeds the query via Voyage AI, no Claude call involved.");
+
+app.MapGet("/api/documents", () => Results.Ok(SeedDocuments.All.Select(d => d.Title)))
+.WithName("ListDocuments")
+.WithSummary("List the seed document titles - no embedding call, just reads the static dataset.");
 
 app.Run();
