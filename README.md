@@ -1,6 +1,6 @@
 # Knowledge Agent
 
-Part of the [AI portfolio](../ROADMAP.md) — an ASP.NET Core API that evolves across Milestones 1–5, from basic chat completion up to a tool-calling agent. This README tracks what's actually built and verified versus what's still planned; see `ROADMAP.md` for the full milestone list and the reasoning behind the stack choices.
+Part of the [AI portfolio](../ROADMAP.md) — an ASP.NET Core API that evolves across Milestones 1–5, from basic chat completion up to a tool-calling agent, plus an early slice of Milestone 7 (cost/safety/reliability) layered on top as it became relevant. This README tracks what's actually built and verified versus what's still planned; see `ROADMAP.md` for the full milestone list and the reasoning behind the stack choices.
 
 ## What this is
 
@@ -24,9 +24,9 @@ Default model is **Claude Haiku 4.5** (cheapest tier — see the portfolio's cos
 
 The Anthropic .NET SDK's own reference examples show messages built like `new() { Role = Role.User, Content = "..." }` — a flat object with settable `Role`/`Content` properties. **The installed package (`Anthropic` v13.24.0) does not work that way.** `MessageParam` is a read-only union type; you build a message with `new UserMessageParam { Content = "..." }` (or `AssistantMessageParam`/`SystemMessageParam`), and it converts implicitly into `MessageParam` when it goes into the `Messages` list. This was found by writing a small throwaway reflection probe against the installed DLL rather than guessing through repeated failed builds — worth knowing if you hit the same mismatch upgrading the package later: check what's actually in the installed version before assuming the docs are current.
 
-### Known, deliberate gap
+### Gap closed
 
-Unhandled exceptions from the Anthropic SDK (like the 401 above) currently bubble up as a raw ASP.NET Core developer-exception-page 500. That's fine for now — turning that into a clean, typed error response (so a real 401, rate limit, or overload reads as something sensible to a caller) is explicitly Milestone 7's job (cost/safety/reliability), not this one's. Don't "fix" it here; it'll get addressed properly when that milestone starts.
+Unhandled exceptions from the Anthropic SDK used to bubble up as a raw ASP.NET Core developer-exception-page 500. **Fixed as part of Milestone 7**, below — see that section for the clean error response this turned into.
 
 ## Milestone 2 — Prompt engineering & evaluation
 
@@ -44,6 +44,19 @@ Each pair is scored two ways:
 2. **LLM-as-judge** — a second call to **Claude Sonnet 5** (the portfolio's one deliberate use of a pricier model — see `ROADMAP.md`'s cost discipline) scores the reply 1–5 against the question and expected facts, via the same structured-output pattern as Milestone 1's support-ticket endpoint.
 
 A failed call (missing key, rate limit, overload) is caught per-pair and recorded as a failed result rather than crashing the whole run — confirmed by actually running all 12 pairs against the real API with no key loaded: every pair reached Anthropic, got a real `401`, and the harness still returned a complete, correctly-aggregated response instead of blowing up on the first failure.
+
+## Milestone 7 (early slice) — Cost, safety, reliability
+
+**Status: both pieces built and verified live against the real API (not just compiled) — this is the one milestone where "no funded key" didn't block verification, because what's being tested is error-handling behavior, which fires precisely when the key is missing/invalid.**
+
+This is explicitly a *slice*, not the full milestone — Milestone 7 is meant to layer onto every other milestone (3–6 included), and most of those don't exist yet. Two pieces made sense to build now because Milestone 1 already exposed the gap:
+
+1. **Clean error responses instead of raw stack traces.** An `IExceptionHandler` catches every `AnthropicApiException` and maps it to a proper `ProblemDetails` response — a `401` becomes a `502` ("Anthropic rejected the request's API key"), rate limits become `429`, Anthropic-side 5xx becomes `503`, with the original Anthropic request ID preserved in the body for support/debugging. **Verified live**: hitting `/api/chat` with no key now returns a clean `{"title":"Anthropic rejected the request's API key","status":502,...}` instead of a 100-line .NET stack trace.
+2. **Rate limiting on every endpoint that spends money.** A fixed-window limiter (20 requests/minute) sits in front of `/api/chat`, `/api/chat/stream`, `/api/support-ticket`, and `/api/eval/run` — not `/api/eval/dataset`, which never calls the API. This is the direct mitigation for the cost-discipline risk called out in `ROADMAP.md`: there's no Azure-style hard spending cap on the Anthropic side, so a scripting mistake or a retry loop could otherwise run up real charges with nothing to stop it. **Verified live**: 25 rapid requests to `/api/chat` returned exactly 19 real (502, since no key) responses followed by 429 from the 20th request onward — the limiter fires at precisely the configured threshold.
+
+**Also added, not yet exercisable**: `ClaudeChatService.CompleteAsync` now checks `response.StopReason == StopReason.Refusal` and returns `{ refused: true, reply: <explanation> }` instead of silently returning an empty string when Claude's safety classifiers decline a request. This compiles and is logically straightforward, but — unlike the two pieces above — a refusal only happens on a *successful* call, so it can't be exercised until a real key exists. Noted here rather than claimed as verified.
+
+**Still pending for the full milestone** (needs Milestones 3–6 to exist first, or a funded key either way): token-usage tracking/budgets, prompt caching on the eval harness's repeated system prompts, and a fallback to a different model on error — none of these started yet.
 
 ## Setup
 

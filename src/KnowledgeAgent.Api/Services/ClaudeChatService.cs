@@ -25,6 +25,20 @@ public sealed class ClaudeChatService
 
         var response = await _client.Messages.Create(parameters, cancellationToken);
 
+        // Milestone 7 (safety): a refusal is a successful HTTP call with an empty or partial
+        // reply, not an exception - callers need to see that explicitly rather than getting
+        // back an empty string that looks like a normal (if unhelpful) answer.
+        if (response.StopReason == StopReason.Refusal)
+        {
+            var explanation = response.StopDetails?.Explanation;
+            return new ChatResponse(
+                explanation ?? "Claude declined to answer this request.",
+                response.Usage.InputTokens,
+                response.Usage.OutputTokens,
+                _model,
+                Refused: true);
+        }
+
         var reply = response.Content
             .Select(block => block.Value)
             .OfType<TextBlock>()

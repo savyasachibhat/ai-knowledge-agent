@@ -2,7 +2,7 @@ namespace KnowledgeAgent.Api.Contracts;
 
 public sealed record ChatRequest(string Message, string? SystemPrompt = null);
 
-public sealed record ChatResponse(string Reply, long InputTokens, long OutputTokens, string Model);
+public sealed record ChatResponse(string Reply, long InputTokens, long OutputTokens, string Model, bool Refused = false);
 
 public sealed record SupportTicketRequest(string RawText);
 

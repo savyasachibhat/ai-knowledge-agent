@@ -1,7 +1,10 @@
+using System.Threading.RateLimiting;
 using Anthropic;
 using KnowledgeAgent.Api.Contracts;
+using KnowledgeAgent.Api.Middleware;
 using KnowledgeAgent.Api.Options;
 using KnowledgeAgent.Api.Services;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -21,7 +24,30 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<ClaudeChatService>();
 builder.Services.AddSingleton<PromptEvalService>();
 
+// Milestone 7 (cost, safety, reliability) — a clean, typed response for Anthropic API
+// failures instead of a raw 500, and a rate limiter on every endpoint that actually spends
+// money, so a scripting mistake or a runaway loop can't silently burn through the prepaid
+// credit (see ROADMAP.md's cost-discipline notes - there's no Azure-style hard spending cap
+// on the Anthropic side).
+builder.Services.AddExceptionHandler<AnthropicExceptionHandler>();
+builder.Services.AddProblemDetails();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("anthropic-calls", limiterOptions =>
+    {
+        limiterOptions.PermitLimit = 20;
+        limiterOptions.Window = TimeSpan.FromMinutes(1);
+        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
+        limiterOptions.QueueLimit = 0;
+    });
+});
+
 var app = builder.Build();
+
+app.UseExceptionHandler();
+app.UseRateLimiter();
 
 if (app.Environment.IsDevelopment())
 {
@@ -36,7 +62,8 @@ app.MapPost("/api/chat", async (ChatRequest request, ClaudeChatService chat, Can
     return Results.Ok(response);
 })
 .WithName("Chat")
-.WithSummary("Single-turn chat completion against Claude.");
+.WithSummary("Single-turn chat completion against Claude.")
+.RequireRateLimiting("anthropic-calls");
 
 app.MapPost("/api/chat/stream", async (ChatRequest request, ClaudeChatService chat, HttpResponse httpResponse, CancellationToken cancellationToken) =>
 {
@@ -52,7 +79,8 @@ app.MapPost("/api/chat/stream", async (ChatRequest request, ClaudeChatService ch
     await httpResponse.WriteAsync("event: done\ndata: {}\n\n", cancellationToken);
 })
 .WithName("ChatStream")
-.WithSummary("Server-sent-events streaming chat completion.");
+.WithSummary("Server-sent-events streaming chat completion.")
+.RequireRateLimiting("anthropic-calls");
 
 app.MapPost("/api/support-ticket", async (SupportTicketRequest request, ClaudeChatService chat, CancellationToken cancellationToken) =>
 {
@@ -60,7 +88,8 @@ app.MapPost("/api/support-ticket", async (SupportTicketRequest request, ClaudeCh
     return summary is null ? Results.UnprocessableEntity() : Results.Ok(summary);
 })
 .WithName("ExtractSupportTicket")
-.WithSummary("Structured-output example: free text -> a typed, schema-validated JSON object.");
+.WithSummary("Structured-output example: free text -> a typed, schema-validated JSON object.")
+.RequireRateLimiting("anthropic-calls");
 
 // Milestone 2 — prompt engineering & evaluation: run every prompt variant against every test
 // case, score with a deterministic fact-presence check plus an LLM-as-judge pass.
@@ -71,7 +100,8 @@ app.MapPost("/api/eval/run", async (PromptEvalService evalService, CancellationT
     return Results.Ok(response);
 })
 .WithName("RunPromptEval")
-.WithSummary("Run the fixed prompt-variant x test-case matrix and return deterministic + judge scores.");
+.WithSummary("Run the fixed prompt-variant x test-case matrix and return deterministic + judge scores.")
+.RequireRateLimiting("anthropic-calls");
 
 app.MapGet("/api/eval/dataset", () => Results.Ok(new
 {
