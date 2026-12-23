@@ -45,6 +45,29 @@ Each pair is scored two ways:
 
 A failed call (missing key, rate limit, overload) is caught per-pair and recorded as a failed result rather than crashing the whole run — confirmed by actually running all 12 pairs against the real API with no key loaded: every pair reached Anthropic, got a real `401`, and the harness still returned a complete, correctly-aggregated response instead of blowing up on the first failure.
 
+## Milestone 3 — Embeddings & semantic search
+
+### Concept first: an LLM model and an embedding model do two completely different jobs
+
+Everything in Milestones 1 and 2 used a **chat/completion model** (Claude Haiku 4.5, Claude Sonnet 5) — you give it text, it *generates new text* back: an answer, a summary, a JSON object. It reasons, follows instructions, and writes.
+
+An **embedding model** doesn't generate anything. You give it text, and it gives you back a fixed-length list of numbers (a "vector," e.g. 1,024 numbers) that represents *what the text means*. It never writes a sentence. Its only job: text in, a point in meaning-space out. Two pieces of text about similar things produce vectors that sit close together; unrelated text produces vectors far apart. That's the entire capability — nothing more.
+
+**Why you need both, not just one:**
+
+- An embedding model is **cheap and fast at comparing meaning across a lot of text**, but it can't write you an answer.
+- A chat model can **write a good answer**, but feeding it your entire document library on every single question would be slow, expensive, and often wouldn't even fit in its context window.
+
+So the two get paired: the embedding model's job is to quickly narrow thousands of documents down to the handful that are actually relevant to the question (this is "semantic search" — Milestone 3, below). The chat model's job is to then read *just those few relevant documents* and write the actual answer (this becomes Milestone 4's RAG app — "Retrieval-Augmented Generation": retrieve the relevant pieces first, then generate an answer grounded in them).
+
+A rough analogy: the embedding model is a librarian who can instantly point at the three books on the shelf most relevant to your question. The chat model is the person who actually reads those three books and explains the answer in plain language. Neither replaces the other.
+
+**Why Claude + Voyage AI specifically, not Claude alone**: Claude (like most chat-focused LLMs) has no embedding endpoint of its own — Anthropic's models are built and trained for generation and reasoning, not for producing comparison-ready vectors. Voyage AI is Anthropic's own recommended embeddings partner for exactly this reason (see `ROADMAP.md`'s Strategy section) — this pairing is a standard, intentional architecture choice for a Claude-based RAG stack, not a workaround.
+
+### Status
+
+*(implementation below)*
+
 ## Milestone 7 (early slice) — Cost, safety, reliability
 
 **Status: both pieces built and verified live against the real API (not just compiled) — this is the one milestone where "no funded key" didn't block verification, because what's being tested is error-handling behavior, which fires precisely when the key is missing/invalid.**
