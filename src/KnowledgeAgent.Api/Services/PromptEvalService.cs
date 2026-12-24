@@ -5,6 +5,7 @@ using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using KnowledgeAgent.Api.Contracts;
 using KnowledgeAgent.Api.Options;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace KnowledgeAgent.Api.Services;
@@ -20,12 +21,14 @@ public sealed class PromptEvalService
     private readonly AnthropicClient _client;
     private readonly string _candidateModel;
     private readonly string _judgeModel;
+    private readonly ILogger<PromptEvalService> _logger;
 
-    public PromptEvalService(AnthropicClient client, IOptions<AnthropicOptions> options)
+    public PromptEvalService(AnthropicClient client, IOptions<AnthropicOptions> options, ILogger<PromptEvalService> logger)
     {
         _client = client;
         _candidateModel = options.Value.Model;
         _judgeModel = options.Value.JudgeModel;
+        _logger = logger;
     }
 
     public async Task<EvalRunResponse> RunAsync(CancellationToken cancellationToken)
@@ -110,12 +113,19 @@ public sealed class PromptEvalService
 
     private async Task<JudgeVerdict?> JudgeAsync(EvalTestCase testCase, string reply, CancellationToken cancellationToken)
     {
+        // Found live, with a real key: Claude's structured-output feature does not support
+        // numeric constraints (minimum/maximum) on schema properties - the C# SDK doesn't
+        // auto-strip them the way the Python/TypeScript SDKs do, so the API rejected this
+        // schema outright with "For 'integer' type, properties maximum, minimum are not
+        // supported" (a 400, caught by the try/catch below and silently returning null until
+        // this got investigated). The 1-5 range is enforced by the prompt instructions
+        // instead, not the schema.
         var schema = new Dictionary<string, JsonElement>
         {
             ["type"] = JsonSerializer.SerializeToElement("object"),
             ["properties"] = JsonSerializer.SerializeToElement(new
             {
-                score = new { type = "integer", minimum = 1, maximum = 5 },
+                score = new { type = "integer" },
                 rationale = new { type = "string" },
             }),
             ["required"] = JsonSerializer.SerializeToElement(new[] { "score", "rationale" }),
@@ -152,9 +162,11 @@ public sealed class PromptEvalService
                 ? null
                 : JsonSerializer.Deserialize<JudgeVerdict>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         }
-        catch (AnthropicApiException)
+        catch (AnthropicApiException ex)
         {
-            // Same expected failure mode as the candidate call - no judge score without a key.
+            // Logged, not swallowed silently - a silent null here is exactly what hid the
+            // unsupported-schema-constraint bug above until it got investigated by hand.
+            _logger.LogWarning(ex, "Judge call failed for test case {TestCase}: {Message}", testCase.Name, ex.Message);
             return null;
         }
     }

@@ -8,9 +8,9 @@ A thin wrapper around the official [Anthropic .NET SDK](https://github.com/anthr
 
 ## Milestone 1 — LLM API basics
 
-**Status: code complete and verified end-to-end against the real Claude API, except for the actual answer content — that needs a funded API key, which isn't set up on this machine yet (see `SETUP-GUIDE.md` in the portfolio root).**
+**Status: done and fully verified live — real Claude answers, not just "reaches the API."** A funded key now exists; every endpoint below was actually exercised against it.
 
-What "verified" means here, precisely: every endpoint was run locally and confirmed to reach `api.anthropic.com/v1/messages` and come back with a real, structured `401 authentication_error` from Anthropic — not a local bug, not a different error. That's as far as this machine can go without a real key loaded with credit. Once a key exists, these should work with no code changes.
+The first genuinely successful Claude response in this entire portfolio: *"Hello, I'm Claude, an AI assistant made by Anthropic."* Also confirmed: a pirate-persona system-prompt test (in-character, correct, elaborate), real token-by-token SSE streaming, and the support-ticket structured-output endpoint correctly extracting a typed object from free text.
 
 | Endpoint | What it does |
 |---|---|
@@ -28,9 +28,13 @@ The Anthropic .NET SDK's own reference examples show messages built like `new() 
 
 Unhandled exceptions from the Anthropic SDK used to bubble up as a raw ASP.NET Core developer-exception-page 500. **Fixed as part of Milestone 7**, below — see that section for the clean error response this turned into.
 
+### A real bug only a funded key could expose: sending `system: null` is not the same as omitting it
+
+Before a real key existed, requests with no `systemPrompt` were built as `System = request.SystemPrompt!` — passing `null` through, on the assumption that an absent system prompt was a harmless, intended value. That assumption was never actually tested against the live API, and it was wrong: the real Anthropic API rejects an explicit `"system": null` in the request body with `400 system: Input should be a valid array` — it wants the field either populated or **not present at all**, not present-and-null. Since `System` is an init-only property, the fix is two separate object initializers (one with `System` set, one without) rather than a post-construction conditional assignment. This only surfaced once authentication succeeded — every earlier test against this machine's missing key failed on the `401` before the request body was ever validated, so the bug was invisible until today.
+
 ## Milestone 2 — Prompt engineering & evaluation
 
-**Status: code complete, deterministic scoring fully verified (no API needed), LLM-judge path verified reachable the same way as Milestone 1 (real 401 from Anthropic, not a local bug).**
+**Status: done and fully verified live — real judged scores, not just a working harness.**
 
 A fixed eval harness: 3 prompt variants (`Baseline`, `Structured`, `Empathetic`) describing the same customer-support assistant with different instructions, run against 4 test cases (an Indian e-commerce support scenario — returns, damaged items, refund timing, a late-return edge case). Every variant is given the same underlying policy facts in its system prompt, so the comparison is about *how well the prompt gets the model to use the facts*, not about which variant knows more.
 
@@ -42,6 +46,12 @@ A fixed eval harness: 3 prompt variants (`Baseline`, `Structured`, `Empathetic`)
 Each pair is scored two ways:
 1. **Deterministic fact-presence check** — did the reply actually mention one of the expected phrases (e.g. "7 day", "Easy Returns")? Pure string matching, no model involved, fully unit-tested.
 2. **LLM-as-judge** — a second call to **Claude Sonnet 5** (the portfolio's one deliberate use of a pricier model — see `ROADMAP.md`'s cost discipline) scores the reply 1–5 against the question and expected facts, via the same structured-output pattern as Milestone 1's support-ticket endpoint.
+
+**Real result**: all 12 pairs passed the deterministic check and scored 5/5 from the judge, with specific rationales ("includes both expected facts... clear and well-written"). All three variants performed equally well here — a legitimate, honest finding, not a disappointing one: Haiku 4.5 is capable enough at this simple, well-specified task that the prompt-engineering differences between variants didn't move the needle. A harder or more ambiguous task would be more likely to actually separate the variants; this dataset doesn't claim to be that.
+
+### A second real bug, also only visible with a funded key: unsupported JSON Schema constraints
+
+The judge's structured-output schema included `"minimum": 1, "maximum": 5` on the `score` property. Claude's structured-output feature **does not support numeric constraints** (`minimum`/`maximum`/`multipleOf`) — the Python and TypeScript SDKs silently strip unsupported constraints client-side before sending the request, but the C# SDK does not, so the real API rejected every judge call outright: `400 output_config.format.schema: For 'integer' type, properties maximum, minimum are not supported`. Because the judge call's failure path (`catch (AnthropicApiException)`) returned `null` with **no logging at all**, this was invisible — the eval harness looked like it was working (all 12 pairs completed, deterministic checks all passed), it just silently had no judge scores. Fixed two ways: removed the unsupported constraints from the schema (the 1-5 range is now enforced only by the prompt instructions), and added actual logging to that catch block so a future failure like this doesn't go unnoticed again.
 
 A failed call (missing key, rate limit, overload) is caught per-pair and recorded as a failed result rather than crashing the whole run — confirmed by actually running all 12 pairs against the real API with no key loaded: every pair reached Anthropic, got a real `401`, and the harness still returned a complete, correctly-aggregated response instead of blowing up on the first failure.
 

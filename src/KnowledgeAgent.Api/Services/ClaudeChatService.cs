@@ -64,13 +64,27 @@ public sealed class ClaudeChatService
 
     private MessageCreateParams BuildChatParams(ChatRequest request)
     {
-        // System is init-only; the null-forgiving operator is safe here because an
-        // absent system prompt is a valid, intended value (no system prompt sent).
+        // Found live, with a real key: setting System = null! (as this used to) serializes
+        // as "system": null in the request body, which the real API rejects with
+        // "system: Input should be a valid array" - the earlier assumption that an explicit
+        // null was equivalent to omitting the field was never actually tested until now, and
+        // was wrong. System is init-only, so the fix is two separate initializers rather than
+        // a post-construction conditional assignment.
+        if (request.SystemPrompt is not null)
+        {
+            return new MessageCreateParams
+            {
+                Model = _model,
+                MaxTokens = 1024,
+                System = request.SystemPrompt,
+                Messages = [new UserMessageParam { Content = request.Message }],
+            };
+        }
+
         return new MessageCreateParams
         {
             Model = _model,
             MaxTokens = 1024,
-            System = request.SystemPrompt!,
             Messages = [new UserMessageParam { Content = request.Message }],
         };
     }
