@@ -26,12 +26,18 @@ public sealed class AgentService
     private readonly AnthropicClient _client;
     private readonly DocumentSearchService _searchService;
     private readonly string _model;
+    private readonly TokenUsageTracker _tokenUsageTracker;
 
-    public AgentService(AnthropicClient client, DocumentSearchService searchService, IOptions<AnthropicOptions> options)
+    public AgentService(
+        AnthropicClient client,
+        DocumentSearchService searchService,
+        IOptions<AnthropicOptions> options,
+        TokenUsageTracker tokenUsageTracker)
     {
         _client = client;
         _searchService = searchService;
         _model = options.Value.Model;
+        _tokenUsageTracker = tokenUsageTracker;
     }
 
     private static readonly Tool SearchDocumentsTool = new()
@@ -75,6 +81,8 @@ public sealed class AgentService
 
         for (var iteration = 1; iteration <= MaxIterations; iteration++)
         {
+            _tokenUsageTracker.ThrowIfBudgetExceeded();
+
             var parameters = new MessageCreateParams
             {
                 Model = _model,
@@ -85,6 +93,12 @@ public sealed class AgentService
             };
 
             var response = await _client.Messages.Create(parameters, cancellationToken);
+
+            _tokenUsageTracker.Record(
+                response.Usage.InputTokens,
+                response.Usage.OutputTokens,
+                response.Usage.CacheReadInputTokens ?? 0,
+                response.Usage.CacheCreationInputTokens ?? 0);
 
             if (response.StopReason != StopReason.ToolUse)
             {

@@ -22,6 +22,7 @@ builder.Services.AddSingleton(sp =>
     return new AnthropicClient { ApiKey = options.ApiKey };
 });
 
+builder.Services.AddSingleton<TokenUsageTracker>();
 builder.Services.AddSingleton<ClaudeChatService>();
 builder.Services.AddSingleton<PromptEvalService>();
 
@@ -169,5 +170,13 @@ app.MapPost("/api/agent/ask", async (AgentAskRequest request, AgentService agent
 .WithName("AgentAsk")
 .WithSummary("Agent loop: Claude calls this app's own search/list tools as needed before giving a final answer.")
 .RequireRateLimiting("anthropic-calls");
+
+// Milestone 7 (full scope) — token-usage tracking/budgets, prompt caching (see
+// PromptEvalService), and model fallback (see ClaudeChatService.CreateWithFallbackAsync),
+// layered onto the milestones above now that they all exist.
+
+app.MapGet("/api/usage", (TokenUsageTracker tracker) => Results.Ok(tracker.GetSnapshot()))
+.WithName("GetUsage")
+.WithSummary("Cumulative token usage and estimated spend across every Anthropic call this process has made - no API call itself.");
 
 app.Run();

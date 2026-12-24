@@ -25,6 +25,7 @@ public sealed class LiveApiFixture : IDisposable
     public DocumentSearchService SearchService { get; }
     public AnthropicClient? AnthropicClient { get; }
     public AnthropicOptions? AnthropicOptions { get; }
+    public TokenUsageTracker TokenUsageTracker { get; }
 
     public LiveApiFixture()
     {
@@ -58,6 +59,8 @@ public sealed class LiveApiFixture : IDisposable
             };
             AnthropicClient = new AnthropicClient { ApiKey = anthropicKey! };
         }
+
+        TokenUsageTracker = new TokenUsageTracker(Options.Create(AnthropicOptions ?? new AnthropicOptions { ApiKey = "" }));
     }
 
     public void Dispose() => _httpClient.Dispose();

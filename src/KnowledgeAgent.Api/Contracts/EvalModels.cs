@@ -13,7 +13,9 @@ public sealed record EvalResult(
     string? JudgeRationale,
     long InputTokens,
     long OutputTokens,
-    long LatencyMs);
+    long LatencyMs,
+    long CacheReadInputTokens = 0,
+    long CacheCreationInputTokens = 0);
 
 public sealed record VariantSummary(
     string VariantName,

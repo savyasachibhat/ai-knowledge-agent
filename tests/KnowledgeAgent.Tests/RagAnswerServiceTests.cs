@@ -19,7 +19,7 @@ public class RagAnswerServiceTests(LiveApiFixture fixture)
             return;
         }
 
-        var ragService = new RagAnswerService(fixture.AnthropicClient!, fixture.SearchService, Microsoft.Extensions.Options.Options.Create(fixture.AnthropicOptions!));
+        var ragService = new RagAnswerService(fixture.AnthropicClient!, fixture.SearchService, Microsoft.Extensions.Options.Options.Create(fixture.AnthropicOptions!), fixture.TokenUsageTracker);
 
         var response = await ragService.AskAsync("what happens if my order arrives damaged?", topK: 2, CancellationToken.None);
 

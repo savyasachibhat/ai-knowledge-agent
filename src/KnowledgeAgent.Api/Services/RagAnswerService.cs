@@ -19,16 +19,24 @@ public sealed class RagAnswerService
     private readonly AnthropicClient _client;
     private readonly DocumentSearchService _searchService;
     private readonly string _model;
+    private readonly TokenUsageTracker _tokenUsageTracker;
 
-    public RagAnswerService(AnthropicClient client, DocumentSearchService searchService, IOptions<AnthropicOptions> options)
+    public RagAnswerService(
+        AnthropicClient client,
+        DocumentSearchService searchService,
+        IOptions<AnthropicOptions> options,
+        TokenUsageTracker tokenUsageTracker)
     {
         _client = client;
         _searchService = searchService;
         _model = options.Value.Model;
+        _tokenUsageTracker = tokenUsageTracker;
     }
 
     public async Task<RagAnswerResponse> AskAsync(string question, int topK, CancellationToken cancellationToken)
     {
+        _tokenUsageTracker.ThrowIfBudgetExceeded();
+
         var searchResults = await _searchService.SearchAsync(question, topK, cancellationToken);
 
         var contentBlocks = new List<ContentBlockParam>();
@@ -51,6 +59,12 @@ public sealed class RagAnswerService
         };
 
         var response = await _client.Messages.Create(parameters, cancellationToken);
+
+        _tokenUsageTracker.Record(
+            response.Usage.InputTokens,
+            response.Usage.OutputTokens,
+            response.Usage.CacheReadInputTokens ?? 0,
+            response.Usage.CacheCreationInputTokens ?? 0);
 
         var answerText = new System.Text.StringBuilder();
         var citations = new List<RagCitation>();

@@ -21,7 +21,7 @@ public class AgentServiceTests(LiveApiFixture fixture)
             return;
         }
 
-        var agentService = new AgentService(fixture.AnthropicClient!, fixture.SearchService, Microsoft.Extensions.Options.Options.Create(fixture.AnthropicOptions!));
+        var agentService = new AgentService(fixture.AnthropicClient!, fixture.SearchService, Microsoft.Extensions.Options.Options.Create(fixture.AnthropicOptions!), fixture.TokenUsageTracker);
 
         var response = await agentService.AskAsync("what happens if my order arrives damaged?", CancellationToken.None);
 

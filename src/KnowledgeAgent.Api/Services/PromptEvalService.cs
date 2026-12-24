@@ -22,13 +22,19 @@ public sealed class PromptEvalService
     private readonly string _candidateModel;
     private readonly string _judgeModel;
     private readonly ILogger<PromptEvalService> _logger;
+    private readonly TokenUsageTracker _tokenUsageTracker;
 
-    public PromptEvalService(AnthropicClient client, IOptions<AnthropicOptions> options, ILogger<PromptEvalService> logger)
+    public PromptEvalService(
+        AnthropicClient client,
+        IOptions<AnthropicOptions> options,
+        ILogger<PromptEvalService> logger,
+        TokenUsageTracker tokenUsageTracker)
     {
         _client = client;
         _candidateModel = options.Value.Model;
         _judgeModel = options.Value.JudgeModel;
         _logger = logger;
+        _tokenUsageTracker = tokenUsageTracker;
     }
 
     public async Task<EvalRunResponse> RunAsync(CancellationToken cancellationToken)
@@ -63,11 +69,13 @@ public sealed class PromptEvalService
 
         try
         {
+            _tokenUsageTracker.ThrowIfBudgetExceeded();
+
             var candidateParams = new MessageCreateParams
             {
                 Model = _candidateModel,
                 MaxTokens = 300,
-                System = variant.SystemPrompt,
+                System = BuildCacheableSystem(variant.SystemPrompt),
                 Messages = [new UserMessageParam { Content = testCase.Question }],
             };
 
@@ -76,6 +84,12 @@ public sealed class PromptEvalService
                 .Select(block => block.Value)
                 .OfType<TextBlock>()
                 .FirstOrDefault()?.Text ?? string.Empty;
+
+            _tokenUsageTracker.Record(
+                candidateResponse.Usage.InputTokens,
+                candidateResponse.Usage.OutputTokens,
+                candidateResponse.Usage.CacheReadInputTokens ?? 0,
+                candidateResponse.Usage.CacheCreationInputTokens ?? 0);
 
             stopwatch.Stop();
 
@@ -91,7 +105,9 @@ public sealed class PromptEvalService
                 verdict?.Rationale,
                 candidateResponse.Usage.InputTokens,
                 candidateResponse.Usage.OutputTokens,
-                stopwatch.ElapsedMilliseconds);
+                stopwatch.ElapsedMilliseconds,
+                candidateResponse.Usage.CacheReadInputTokens ?? 0,
+                candidateResponse.Usage.CacheCreationInputTokens ?? 0);
         }
         catch (AnthropicApiException ex)
         {
@@ -153,6 +169,9 @@ public sealed class PromptEvalService
         try
         {
             var judgeResponse = await _client.Messages.Create(judgeParams, cancellationToken);
+
+            _tokenUsageTracker.Record(judgeResponse.Usage.InputTokens, judgeResponse.Usage.OutputTokens);
+
             var json = judgeResponse.Content
                 .Select(block => block.Value)
                 .OfType<TextBlock>()
@@ -170,4 +189,31 @@ public sealed class PromptEvalService
             return null;
         }
     }
+
+    /// <summary>
+    /// Milestone 7 (full scope, prompt caching): the system prompt is identical across all 4
+    /// test cases for a given variant, so in principle marking its text block
+    /// cache_control: ephemeral should let the 2nd-4th calls for the same variant read that
+    /// prefix from cache instead of paying full input-token price for it again. System has to
+    /// be a content-block list (not a plain string) for CacheControl to be settable at all -
+    /// confirmed correct at the wire level (see PromptCachingTests, which checks the
+    /// serialized request without any network call).
+    ///
+    /// Found live, though, that this never actually engages here: at ~130, ~650-690, ~1350,
+    /// and even ~1700 tokens of system content, CacheCreationInputTokens came back 0 every
+    /// time. A WebSearch (not a guess from memory) confirmed why - Claude Haiku 4.5 requires
+    /// a 4,096-token minimum cacheable prompt (newer 5.5-tier models need as few as 512;
+    /// Anthropic's cache_control is silently ignored below a model's minimum, no error
+    /// returned). Padding this harness's system prompt out to 4,096+ tokens just to cross
+    /// that floor would mean inventing filler content with no real purpose, which isn't worth
+    /// it for a demo - so this is left as a correctly-implemented, verified-at-the-wire-level
+    /// feature that doesn't actually get exercised on Haiku-tier models with a realistically-sized
+    /// prompt. It would engage for real on a genuinely large static document (e.g. caching one
+    /// of Milestone 4's longer RAG source documents across repeated questions about it), just
+    /// not on this harness's prompt as sized.
+    /// </summary>
+    public static List<TextBlockParam> BuildCacheableSystem(string systemPrompt) =>
+    [
+        new() { Text = systemPrompt, CacheControl = new CacheControlEphemeral() },
+    ];
 }
