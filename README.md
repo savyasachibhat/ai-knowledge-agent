@@ -1,6 +1,6 @@
 # Knowledge Agent
 
-Part of the [AI portfolio](../ROADMAP.md) — an ASP.NET Core API that evolves across Milestones 1–5, from basic chat completion up to a tool-calling agent, plus an early slice of Milestone 7 (cost/safety/reliability) layered on top as it became relevant. This README tracks what's actually built and verified versus what's still planned; see `ROADMAP.md` for the full milestone list and the reasoning behind the stack choices.
+Part of the [AI portfolio](../ROADMAP.md) — an ASP.NET Core API that evolves across Milestones 1–5, from basic chat completion up to a tool-calling agent, plus the full scope of Milestone 7 (cost/safety/reliability: error handling, rate limiting, token-usage tracking with a budget cap, model fallback, and prompt caching) layered on top as it became relevant. This README tracks what's actually built and verified versus what's still planned; see `ROADMAP.md` for the full milestone list and the reasoning behind the stack choices.
 
 ## What this is
 
