@@ -98,6 +98,28 @@ Running several searches in quick succession returned a real `429` from Voyage: 
 
 Fixed with a single retry: `VoyageEmbeddingClient` now waits 21 seconds and retries once on a 429 before giving up. Not a full backoff/circuit-breaker system — that's genuinely Milestone 7's territory once it covers Milestones 3+ — but enough that the feature works smoothly within Voyage's actual free-tier behavior instead of falling over the moment you test it more than twice in a minute.
 
+## Milestone 4 — RAG app (Retrieval-Augmented Generation)
+
+**Status: done and fully verified live — real retrieval, a real Claude answer, and real structured citations pointing back to the source document.**
+
+This is the pairing described in Milestone 3's "LLM vs. embedding model" note made concrete: retrieve the relevant chunks with the embedding model, then hand them to the chat model to actually answer the question.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/documents/add` | Takes `{ title, text }`, splits it into chunks (`DocumentChunker`), embeds each chunk via Voyage AI, and indexes it into the same vector store Milestone 3's search reads from. Returns the chunk count. |
+| `POST /api/rag/ask` | Takes `{ question, topK? }`, retrieves the top-K matching chunks, and sends them to Claude as real document content blocks with citations enabled — not a prompt asking the model to self-report sources. Returns `{ answer, citations, sourceDocuments }`. |
+
+**Chunking**: `DocumentChunker` splits on blank-line paragraph breaks, falling back to fixed-size windows only for a single paragraph longer than the chunk limit (500 chars). Pure and deterministic — no API call, fully unit-tested (`DocumentChunkerTests`).
+
+**Citations are a real Claude feature, not a convention asked for in the prompt**: each retrieved chunk is sent as a `DocumentBlockParam` with `Citations = new CitationsConfigParam { Enabled = true }`. Claude's response comes back with `TextCitation` entries (`CitationCharLocation` for plain-text documents) carrying the exact cited text and which document it came from — parsed straight into `RagCitation` without any text-parsing or regex on the model's output.
+
+**Verified live, end to end**, including a document that didn't exist until this test added it:
+- Asked *"what happens if my order arrives damaged?"* against the 10 seed documents → correct answer, two citations, both correctly attributed to **Damaged item policy**.
+- Uploaded a new document (*"Festive season extended returns"*, a fictional Diwali-sale return-window policy, via `POST /api/documents/add`) → 2 chunks indexed.
+- Asked *"how long is the return window during Diwali sales?"* → correct answer ("15 days for non-perishable items"), with the citation correctly pointing to the newly-uploaded **Festive season extended returns** document, not one of the original 10 — confirming new documents are retrievable and citable immediately, not just the seed set.
+
+No new bugs this milestone — the earlier Milestone 1 (`system: null`) and Milestone 2 (unsupported schema constraints) fixes meant this was the first milestone built after a funded key existed where the first live run just worked.
+
 ## Milestone 7 (early slice) — Cost, safety, reliability
 
 **Status: both pieces built and verified live against the real API (not just compiled) — this is the one milestone where "no funded key" didn't block verification, because what's being tested is error-handling behavior, which fires precisely when the key is missing/invalid.**
@@ -105,7 +127,7 @@ Fixed with a single retry: `VoyageEmbeddingClient` now waits 21 seconds and retr
 This is explicitly a *slice*, not the full milestone — Milestone 7 is meant to layer onto every other milestone (3–6 included), and most of those don't exist yet. Two pieces made sense to build now because Milestone 1 already exposed the gap:
 
 1. **Clean error responses instead of raw stack traces.** An `IExceptionHandler` catches every `AnthropicApiException` and maps it to a proper `ProblemDetails` response — a `401` becomes a `502` ("Anthropic rejected the request's API key"), rate limits become `429`, Anthropic-side 5xx becomes `503`, with the original Anthropic request ID preserved in the body for support/debugging. **Verified live**: hitting `/api/chat` with no key now returns a clean `{"title":"Anthropic rejected the request's API key","status":502,...}` instead of a 100-line .NET stack trace.
-2. **Rate limiting on every endpoint that spends money.** A fixed-window limiter (20 requests/minute) sits in front of `/api/chat`, `/api/chat/stream`, `/api/support-ticket`, and `/api/eval/run` — not `/api/eval/dataset`, which never calls the API. This is the direct mitigation for the cost-discipline risk called out in `ROADMAP.md`: there's no Azure-style hard spending cap on the Anthropic side, so a scripting mistake or a retry loop could otherwise run up real charges with nothing to stop it. **Verified live**: 25 rapid requests to `/api/chat` returned exactly 19 real (502, since no key) responses followed by 429 from the 20th request onward — the limiter fires at precisely the configured threshold.
+2. **Rate limiting on every endpoint that spends money.** A fixed-window limiter (20 requests/minute) sits in front of `/api/chat`, `/api/chat/stream`, `/api/support-ticket`, `/api/eval/run`, and (added with Milestone 4) `/api/rag/ask` — not `/api/eval/dataset` or `/api/documents/add`, which only call Voyage, a separate budget with its own rate limit (see Milestone 3). This is the direct mitigation for the cost-discipline risk called out in `ROADMAP.md`: there's no Azure-style hard spending cap on the Anthropic side, so a scripting mistake or a retry loop could otherwise run up real charges with nothing to stop it. **Verified live**: 25 rapid requests to `/api/chat` returned exactly 19 real (502, since no key) responses followed by 429 from the 20th request onward — the limiter fires at precisely the configured threshold.
 
 **Also added, not yet exercisable**: `ClaudeChatService.CompleteAsync` now checks `response.StopReason == StopReason.Refusal` and returns `{ refused: true, reply: <explanation> }` instead of silently returning an empty string when Claude's safety classifiers decline a request. This compiles and is logically straightforward, but — unlike the two pieces above — a refusal only happens on a *successful* call, so it can't be exercised until a real key exists. Noted here rather than claimed as verified.
 
@@ -125,7 +147,7 @@ dotnet run
 
 ## Tests
 
-`tests/KnowledgeAgent.Tests` — 9 tests. Milestones 1–2's tests need no live API call (structured-output deserialization, eval dataset shape, deterministic fact-presence matching). Milestone 3 adds the seed-document shape checks (also no API call) plus one genuine live integration test against the real Voyage API (`DocumentSearchServiceTests`) — it asserts the actual correct document comes back for a paraphrased query, and self-skips rather than fails if no Voyage key is configured.
+`tests/KnowledgeAgent.Tests` — 13 tests. Milestones 1–2's tests need no live API call (structured-output deserialization, eval dataset shape, deterministic fact-presence matching). Milestone 3 adds the seed-document shape checks (also no API call) plus one genuine live integration test against the real Voyage API (`DocumentSearchServiceTests`). Milestone 4 adds `DocumentChunkerTests` (pure, no API call) plus `RagAnswerServiceTests`, a live integration test against both the real Voyage and Anthropic APIs that asserts the retrieved answer actually cites the correct document. Both live tests self-skip rather than fail if their required key(s) aren't configured.
 
 ```powershell
 cd tests\KnowledgeAgent.Tests

@@ -13,3 +13,13 @@ public sealed record SupportTicketSummary(
     string Summary);
 
 public sealed record DocumentSearchRequest(string Query, int? TopK = null);
+
+public sealed record AddDocumentRequest(string Title, string Text);
+
+public sealed record AddDocumentResponse(int ChunkCount);
+
+public sealed record RagAskRequest(string Question, int? TopK = null);
+
+public sealed record RagCitation(string? DocumentTitle, string CitedText);
+
+public sealed record RagAnswerResponse(string Answer, IReadOnlyList<RagCitation> Citations, IReadOnlyList<string> SourceDocuments);

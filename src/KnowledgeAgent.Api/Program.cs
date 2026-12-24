@@ -31,6 +31,7 @@ builder.Services
 builder.Services.AddHttpClient(nameof(VoyageEmbeddingClient));
 builder.Services.AddSingleton<VoyageEmbeddingClient>();
 builder.Services.AddSingleton<DocumentSearchService>();
+builder.Services.AddSingleton<RagAnswerService>();
 
 // Milestone 7 (cost, safety, reliability) — a clean, typed response for Anthropic API
 // failures instead of a raw 500, and a rate limiter on every endpoint that actually spends
@@ -133,5 +134,26 @@ app.MapPost("/api/documents/search", async (DocumentSearchRequest request, Docum
 app.MapGet("/api/documents", () => Results.Ok(SeedDocuments.All.Select(d => d.Title)))
 .WithName("ListDocuments")
 .WithSummary("List the seed document titles - no embedding call, just reads the static dataset.");
+
+// Milestone 4 — RAG app: upload a new document (chunked + embedded via Voyage AI), then ask
+// a question and get an answer grounded in the retrieved chunks with Claude's structured
+// citations pointing back to the source documents.
+
+app.MapPost("/api/documents/add", async (AddDocumentRequest request, DocumentSearchService search, CancellationToken cancellationToken) =>
+{
+    var chunkCount = await search.AddDocumentAsync(request.Title, request.Text, cancellationToken);
+    return Results.Ok(new AddDocumentResponse(chunkCount));
+})
+.WithName("AddDocument")
+.WithSummary("Chunk, embed (Voyage AI), and index a new document into the same store Milestone 3 searches.");
+
+app.MapPost("/api/rag/ask", async (RagAskRequest request, RagAnswerService rag, CancellationToken cancellationToken) =>
+{
+    var response = await rag.AskAsync(request.Question, request.TopK ?? 3, cancellationToken);
+    return Results.Ok(response);
+})
+.WithName("RagAsk")
+.WithSummary("Retrieval-augmented answer: retrieves top-K chunks, asks Claude with citations enabled.")
+.RequireRateLimiting("anthropic-calls");
 
 app.Run();

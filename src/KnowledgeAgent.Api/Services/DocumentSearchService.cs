@@ -24,6 +24,30 @@ public sealed class DocumentSearchService
         _collection = vectorStore.GetCollection<string, SeedDocument>("documents");
     }
 
+    /// <summary>
+    /// Milestone 4 - chunks the document, embeds each chunk, and adds them to the same
+    /// collection Milestone 3's search already reads from. Returns how many chunks it split into.
+    /// </summary>
+    public async Task<int> AddDocumentAsync(string title, string fullText, CancellationToken cancellationToken)
+    {
+        await EnsureSeededAsync(cancellationToken);
+
+        var chunks = DocumentChunker.Chunk(fullText);
+        var embeddings = await _embeddingClient.EmbedAsync(chunks, "document", cancellationToken);
+
+        var records = chunks.Zip(embeddings, (chunk, embedding) => new SeedDocument
+        {
+            Id = $"{title}#{Guid.NewGuid():N}",
+            Title = title,
+            Text = chunk,
+            Embedding = new ReadOnlyMemory<float>(embedding),
+        });
+
+        await _collection.UpsertAsync(records, cancellationToken);
+
+        return chunks.Count;
+    }
+
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(string query, int topK, CancellationToken cancellationToken)
     {
         await EnsureSeededAsync(cancellationToken);
