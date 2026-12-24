@@ -32,6 +32,7 @@ builder.Services.AddHttpClient(nameof(VoyageEmbeddingClient));
 builder.Services.AddSingleton<VoyageEmbeddingClient>();
 builder.Services.AddSingleton<DocumentSearchService>();
 builder.Services.AddSingleton<RagAnswerService>();
+builder.Services.AddSingleton<AgentService>();
 
 // Milestone 7 (cost, safety, reliability) — a clean, typed response for Anthropic API
 // failures instead of a raw 500, and a rate limiter on every endpoint that actually spends
@@ -154,6 +155,19 @@ app.MapPost("/api/rag/ask", async (RagAskRequest request, RagAnswerService rag, 
 })
 .WithName("RagAsk")
 .WithSummary("Retrieval-augmented answer: retrieves top-K chunks, asks Claude with citations enabled.")
+.RequireRateLimiting("anthropic-calls");
+
+// Milestone 5 — tool/function calling & agents: Claude decides, on its own, whether it needs
+// to call this app's search_documents/list_documents tools before answering, in a loop that
+// runs until a final answer or a safety iteration cap.
+
+app.MapPost("/api/agent/ask", async (AgentAskRequest request, AgentService agent, CancellationToken cancellationToken) =>
+{
+    var response = await agent.AskAsync(request.Question, cancellationToken);
+    return Results.Ok(response);
+})
+.WithName("AgentAsk")
+.WithSummary("Agent loop: Claude calls this app's own search/list tools as needed before giving a final answer.")
 .RequireRateLimiting("anthropic-calls");
 
 app.Run();

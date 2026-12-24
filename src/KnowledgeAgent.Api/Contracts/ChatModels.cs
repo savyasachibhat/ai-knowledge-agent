@@ -23,3 +23,9 @@ public sealed record RagAskRequest(string Question, int? TopK = null);
 public sealed record RagCitation(string? DocumentTitle, string CitedText);
 
 public sealed record RagAnswerResponse(string Answer, IReadOnlyList<RagCitation> Citations, IReadOnlyList<string> SourceDocuments);
+
+public sealed record AgentAskRequest(string Question);
+
+public sealed record AgentToolCall(string ToolName, string Input, string ResultSummary);
+
+public sealed record AgentAnswerResponse(string Answer, IReadOnlyList<AgentToolCall> ToolCalls, int Iterations, bool HitIterationLimit);
